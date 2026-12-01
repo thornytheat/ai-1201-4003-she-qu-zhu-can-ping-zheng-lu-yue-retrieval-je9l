@@ -22,3 +22,21 @@
 `OPERATOR_KEY` 提供运营密钥。`READER_KEYS` 为 JSON 对象，键是读取密钥，值形如 `{"id":"reader-01","roles":["membership"]}`。
 `--sample` 会加载演示角色和固定时钟，供本机操作。服务接收最大 512 KB 的请求体。持久化文件启用 SQLite WAL。
 具体的档案字段、查询、变更与业务状态可以查看本工程自带的数据文件。
+
+## 午市预订板
+
+预订板与决策库共用同一个 SQLite 文件，表名统一以 `rb_` 开头，写操作走 `BEGIN IMMEDIATE` 串行化。
+
+| 路由 | 角色 | 说明 |
+|---|---|---|
+| `POST /board/seed` | 运营 | 按当前发布档案的 `capacity-reserved-buffer` 初始化档口库存 |
+| `GET /board/stalls` | 读取 | 只返回板上余额大于 0 的档口，附实余、已兑、已承诺与可约份数 |
+| `POST /board/bookings` | 读取 | 入参 `stall_id`、`order_key`、`portions`；同 `order_key` 重试幂等返回原回执，售罄或条款冲突返回 409 |
+| `POST /board/cuts` | 运营 | 临时下调 `new_stock`；低于已兑份数拒绝，超出预算的回执按改约策略置 `displaced`，返回逐单排名证据 |
+| `POST /board/transit` | 读取 | 回执标记在途；`displaced` 回执被拒绝 |
+| `POST /board/redemptions` | 读取 | 兑餐并永久占用实余；`displaced` 回执被拒绝 |
+| `POST /board/receipts/lookup` | 读取 | 入参 `receipt_id`；被改约回执返回 `rebooking.state=needs-rebook`、裁剪单号、原因与改约指引 |
+
+回执 ID 由 `(viewer, order_key)` 派生，因此同一订单的重试永远落到同一条记录，不会二次占份。
+裁剪产生的 `cut_id` 同样确定性派生，裁剪历史保存在 `rb_cuts` 表。
+

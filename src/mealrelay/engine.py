@@ -4,6 +4,8 @@ import time
 
 from .domain import VoucherClerk, InputError, RevisionConflict, fingerprint, integer, object_value, rows, wording
 from .ledger import CanteenJournal
+from .reserve_board.service import ReservationService
+from .reserve_board.store import ReservationStore
 from .voucher_intake import service as intake
 from .counter_feed import service as sources
 from .meal_channels import service as recall
@@ -16,6 +18,36 @@ class LunchDesk:
     def __init__(self, storage, clock=None):
         self.store = CanteenJournal(storage)
         self.clock = clock or (lambda: int(time.time()))
+        self._reservations = None
+
+    @property
+    def reservations(self):
+        # The reservation ledger shares the SQLite file; its own tables are namespaced rb_*.
+        if self._reservations is None:
+            self._reservations = ReservationService(ReservationStore(self.store.database), self.clock)
+        return self._reservations
+
+    def seed_board(self, at=None):
+        frame, _ = self.store.frame(self.clock())
+        return self.reservations.seed_from_frame(frame, at)
+
+    def board_search(self):
+        return self.reservations.search()
+
+    def board_book(self, raw, actor):
+        return self.reservations.book(actor, raw)
+
+    def board_cut(self, raw, actor=None):
+        return self.reservations.cut(raw)
+
+    def board_transit(self, raw, actor=None):
+        return self.reservations.mark_transit(raw)
+
+    def board_redeem(self, raw, actor=None):
+        return self.reservations.redeem(raw)
+
+    def board_lookup(self, receipt_id):
+        return self.reservations.lookup(receipt_id)
 
     def publish(self, envelope):
         submitted = object_value(envelope, 'publication')

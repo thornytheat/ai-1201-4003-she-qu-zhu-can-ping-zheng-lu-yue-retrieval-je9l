@@ -25,3 +25,31 @@
 | TRAP-53 | 长短和空查询混合批请求 | 候选统计相互影响 | 独立计算候选和排序证据 | `src/mealrelay/handoff_board/service.py` | `tests/test_handoff_board.py::TestWorkflow::test_online_and_separate_batch_agree` |
 
 运营员可使用 inspect 查看切换前后的诊断。人工处理、禁售和权限缺失由服务使用同一套查询链路产生。
+
+## 午市预订板（reserve_board）
+
+检索只返回板上仍有约餐余量的档口；选定档口后签发可兑餐回执，回执状态机为
+`issued → in-transit → redeemed`，库存裁剪时可转为终态 `displaced`。
+
+| 规则 | 保证 | 代码位置 | 测试 |
+|---|---|---|---|
+| 只展示可约档口 | 板上余额=实余−已兑−未偿回执，余额为 0 不返回 | `reserve_board/store.py::available_stalls` | `tests/test_reserve_board.py::test_search_returns_only_bookable_stalls` |
+| 末份竞争只成一张 | 全部写操作在 `BEGIN IMMEDIATE` 事务内校验并扣减 | `reserve_board/store.py::book` | `test_concurrent_bookings_for_last_portion_exactly_one_wins` |
+| 重试不重复占份 | `(viewer,order_key)` 唯一约束，同键重放原回执；换条款返回 409 冲突 | `reserve_board/store.py::book` | `test_same_order_retry_does_not_occupy_twice` |
+| 裁剪不变式 | 已兑 + 未偿回执 ≤ 实余；裁剪低于已兑直接拒绝，事务内复核 | `reserve_board/store.py::cut_stock` | `test_cut_cannot_go_below_already_redeemed_portions` |
+| 改约可查 | 被裁回执带原因码、裁剪单号与改约指引，禁止再标在途/兑餐 | `reserve_board/store.py::lookup` | `test_displaced_receipt_reports_rebooking_state` |
+
+### 改约排序策略（FR7/FR8）
+
+库存只够兑付部分旧单时，`reserve_board/policy.py` 用全序确定哪些回执保留，任何人重算结果一致：
+
+1. **在途优先**：已 `in-transit` 的回执排在前面（持有人已在路上）；
+2. **小单优先**：同状态下份数少的排前，优先保住更多户；
+3. **早签优先**：同份数按签发时间排前；
+4. **回执 ID 兜底**：最后一个确定性维度，杜绝并列。
+
+策略是带证据的贪心装箱：按顺序装入直到耗尽裁剪后的份数预算，其余置 `displaced`。
+因此一张在途大单（如 3 份）在预算只够两户小单（各 1 份）时也会被改约——系统选择保户数，
+并在 `ranking_evidence` 中逐单记录排名键与 kept/displaced 决策（见
+`test_early_large_in_transit_order_may_lose_to_more_households`）。
+

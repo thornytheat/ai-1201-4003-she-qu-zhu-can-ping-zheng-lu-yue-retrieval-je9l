@@ -9,6 +9,7 @@ from sqlite3 import OperationalError
 
 from .domain import VoucherClerk, InputError, RevisionConflict
 from .engine import LunchDesk, fixture_at, sample_actor
+from .reserve_board.contracts import BookingConflict, SoldOut
 
 ENDPOINT = '/lunch'
 
@@ -64,6 +65,14 @@ class Router:
             ('POST',ENDPOINT):Route(desk.decide,'reader'),
             ('POST',ENDPOINT+'/batch'):Route(desk.batch,'reader'),
             ('POST',ENDPOINT+'/inspect'):Route(desk.diagnostics),
+            ('POST','/board/seed'):Route(lambda payload,actor:desk.seed_board()),
+            ('GET','/board/stalls'):Route(lambda payload,actor:desk.board_search(),'reader'),
+            ('POST','/board/bookings'):Route(desk.board_book,'reader'),
+            ('POST','/board/cuts'):Route(desk.board_cut),
+            ('POST','/board/transit'):Route(desk.board_transit,'reader'),
+            ('POST','/board/redemptions'):Route(desk.board_redeem,'reader'),
+            ('POST','/board/receipts/lookup'):Route(
+                lambda payload,actor:desk.board_lookup(payload['receipt_id']),'reader'),
         }
 
     def manifest(self, _, actor):
@@ -88,6 +97,8 @@ class Router:
         try:
             payload = http.payload() if http.command=='POST' else None
             return route.status,route.callback(payload,who)
+        except (SoldOut, BookingConflict) as exc:
+            return 409,{'error':str(exc),'error_code':type(exc).__name__}
         except RevisionConflict as exc:
             return 409,{'error':str(exc)}
         except (ValueError,UnicodeError) as exc:

@@ -9,10 +9,12 @@
 
 ```sh
 PYTHONPATH=src python3 -m mealrelay.cli demo
+PYTHONPATH=src python3 -m mealrelay.cli reserve-demo
 python3 -m unittest
 ```
 
 演示在临时数据库中执行正常决策、业务变更、退化决策与回滚。`diagnostics` 包含来源版本、过滤原因和排序证据。
+`reserve-demo` 在临时库上演练预订板：末份并发竞争、幂等重试、兑餐生命周期、库存裁剪与改约排序。
 
 ## HTTP 服务
 
